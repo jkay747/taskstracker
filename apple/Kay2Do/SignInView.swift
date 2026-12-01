@@ -168,6 +168,12 @@ struct SignInView: View {
             if let error {
                 Text(error).foregroundStyle(.red).font(.callout)
             }
+            HStack(spacing: 14) {
+                Link("About Kay2-Do", destination: URL(string: "https://tasks.kay2ventures.com/about/")!)
+                Link("Privacy Policy", destination: URL(string: "https://tasks.kay2ventures.com/privacy/")!)
+            }
+            .font(.footnote)
+            .padding(.top, 8)
             if store.canChangeServer {
                 Button("Connect to a different Supabase project") {
                     Task { await store.disconnect() }
