@@ -1,4 +1,7 @@
 import SwiftUI
+import AuthenticationServices
+import CryptoKit
+import Security
 
 /// Picks the screen for where you are: connecting, signing in, no list yet, or the list.
 struct RootView: View {
@@ -78,6 +81,9 @@ struct ConnectView: View {
 
 struct SignInView: View {
     @EnvironmentObject private var store: Store
+    @Environment(\.webAuthenticationSession) private var webAuthenticationSession
+    @Environment(\.colorScheme) private var colorScheme
+    @State private var appleNonce = ""
     @State private var email = ""
     @State private var code = ""
     @State private var sentTo: String?
@@ -86,11 +92,42 @@ struct SignInView: View {
 
     var body: some View {
         GateFrame(lead: sentTo.map { "We emailed a sign-in link to \($0). Open it on this device (on iPhone, tap it in Mail) and Kay2-Do opens signed in." }
-                  ?? "Sign in with your email. We'll send you a sign-in link. Use the same email as on the web list.") {
+                  ?? "Sign in with Apple, Google, or your email. Use the same account as on the web list.") {
             if let notice = store.notice {
                 Text(notice).font(.callout)
             }
             if sentTo == nil {
+                SignInWithAppleButton(.continue) { request in
+                    let nonce = Self.randomNonce()
+                    appleNonce = nonce
+                    request.requestedScopes = [.fullName, .email]
+                    request.nonce = Self.sha256(nonce)
+                } onCompletion: { result in
+                    finishApple(result)
+                }
+                .signInWithAppleButtonStyle(colorScheme == .dark ? .white : .black)
+                .frame(maxWidth: .infinity, minHeight: 44, maxHeight: 44)
+                .disabled(busy)
+
+                Button(action: google) {
+                    HStack(spacing: 8) {
+                        Text("G").font(.system(size: 17, weight: .bold, design: .rounded))
+                        Text("Continue with Google").font(.system(size: 17, weight: .medium))
+                    }
+                    .frame(maxWidth: .infinity, minHeight: 44)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .overlay(RoundedRectangle(cornerRadius: 6).stroke(.secondary.opacity(0.5)))
+                .disabled(busy)
+
+                HStack {
+                    VStack { Divider() }
+                    Text("or use your email").font(.footnote).foregroundStyle(.secondary)
+                    VStack { Divider() }
+                }
+                .padding(.vertical, 4)
+
                 TextField("Email", text: $email)
                     .textFieldStyle(.roundedBorder)
                     .autocorrectionDisabled()
@@ -156,6 +193,62 @@ struct SignInView: View {
                 self.error = error.localizedDescription
             }
         }
+    }
+
+    private func finishApple(_ result: Result<ASAuthorization, Error>) {
+        switch result {
+        case .success(let authorization):
+            guard let credential = authorization.credential as? ASAuthorizationAppleIDCredential,
+                  let tokenData = credential.identityToken,
+                  let token = String(data: tokenData, encoding: .utf8) else {
+                error = "Apple didn't send back a sign-in. Try again."
+                return
+            }
+            let name = credential.fullName.map { PersonNameComponentsFormatter.localizedString(from: $0, style: .default) }
+            let nonce = appleNonce
+            busy = true; error = nil
+            store.clearNotice()
+            Task {
+                defer { busy = false }
+                do {
+                    try await store.signInWithApple(idToken: token, nonce: nonce, fullName: name)
+                } catch {
+                    self.error = error.localizedDescription
+                }
+            }
+        case .failure(let failure):
+            if (failure as? ASAuthorizationError)?.code == .canceled { return }
+            error = failure.localizedDescription
+        }
+    }
+
+    private func google() {
+        guard let url = store.googleSignInURL(), !busy else { return }
+        busy = true; error = nil
+        store.clearNotice()
+        Task {
+            defer { busy = false }
+            do {
+                let callback = try await webAuthenticationSession.authenticate(using: url, callbackURLScheme: "kay2do")
+                store.open(callback)
+            } catch {
+                if (error as? ASWebAuthenticationSessionError)?.code == .canceledLogin { return }
+                self.error = error.localizedDescription
+            }
+        }
+    }
+
+    /// A random string for Sign in with Apple; Apple gets its SHA-256, Supabase the original.
+    private static func randomNonce() -> String {
+        var bytes = [UInt8](repeating: 0, count: 32)
+        if SecRandomCopyBytes(kSecRandomDefault, bytes.count, &bytes) != errSecSuccess {
+            bytes = (0..<32).map { _ in UInt8.random(in: 0...255) }
+        }
+        return bytes.map { String(format: "%02x", $0) }.joined()
+    }
+
+    private static func sha256(_ text: String) -> String {
+        SHA256.hash(data: Data(text.utf8)).map { String(format: "%02x", $0) }.joined()
     }
 
     private func resend() {

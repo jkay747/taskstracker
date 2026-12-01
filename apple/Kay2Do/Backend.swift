@@ -92,6 +92,28 @@ final class Backend {
         try keepSession(from: data)
     }
 
+    /// Signs in with an ID token from Sign in with Apple (or another provider that
+    /// issues one). `nonce` is the raw nonce whose SHA-256 went into the request.
+    func signIn(provider: String, idToken: String, nonce: String?) async throws {
+        var body = ["provider": provider, "id_token": idToken]
+        if let nonce { body["nonce"] = nonce }
+        let data = try await request("POST", "auth/v1/token", query: [URLQueryItem(name: "grant_type", value: "id_token")],
+                                     body: body, authorized: false)
+        try keepSession(from: data)
+    }
+
+    /// The page that starts a browser sign-in with a provider such as Google.
+    /// Supabase sends the browser back to kay2do://login#access_token=…, which
+    /// `completeSignIn(from:)` finishes.
+    func oauthURL(provider: String) -> URL? {
+        var components = URLComponents(string: baseURL + "/auth/v1/authorize")
+        components?.queryItems = [
+            URLQueryItem(name: "provider", value: provider),
+            URLQueryItem(name: "redirect_to", value: Self.redirectURL),
+        ]
+        return components?.url
+    }
+
     func signOut() async {
         if session != nil {
             _ = try? await request("POST", "auth/v1/logout", body: [String: String](), authorized: true)
