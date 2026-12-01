@@ -21,6 +21,7 @@ final class Store: ObservableObject {
     @Published private(set) var tasks: [TaskItem] = []
     @Published private(set) var people: [Member] = []
     @Published private(set) var myName = ""
+    private var nameFromProvider: String?
     @Published var errorMessage: String?
     @Published private(set) var notice: String?
     /// Tasks you snoozed whose snooze just ended, for the "Snooze is over" alert.
@@ -90,6 +91,20 @@ final class Store: ObservableObject {
         try await backend.sendCode(to: email.trimmingCharacters(in: .whitespaces).lowercased())
     }
 
+    /// Finishes Sign in with Apple. Apple shares the person's name only the first
+    /// time they sign in to the app, so it's kept until their profile is loaded.
+    func signInWithApple(idToken: String, nonce: String, fullName: String?) async throws {
+        guard let backend else { return }
+        try await backend.signIn(provider: "apple", idToken: idToken, nonce: nonce)
+        nameFromProvider = fullName
+        notice = nil
+        phase = .loading
+        await afterSignIn()
+    }
+
+    /// The page that starts "Continue with Google" in a browser sheet.
+    func googleSignInURL() -> URL? { backend?.oauthURL(provider: "google") }
+
     func verify(email: String, code: String) async throws {
         guard let backend else { return }
         try await backend.verify(email: email.trimmingCharacters(in: .whitespaces).lowercased(),
@@ -135,7 +150,15 @@ final class Store: ObservableObject {
             struct Profile: Decodable { let display_name: String? }
             let profiles: [Profile] = try await backend.select("profiles", [("id", "eq." + myID)], select: "display_name")
             let name = profiles.first?.display_name ?? ""
-            myName = name.isEmpty ? String(myEmail.split(separator: "@").first ?? "") : name
+            let emailName = String(myEmail.split(separator: "@").first ?? "")
+            myName = name.isEmpty ? emailName : name
+            // A new account starts with the email's first part as its name; use the
+            // real name Sign in with Apple gave us instead.
+            if let given = nameFromProvider?.trimmingCharacters(in: .whitespaces), !given.isEmpty,
+               name.isEmpty || name == emailName {
+                setMyName(given)
+            }
+            nameFromProvider = nil
             try await loadLists()
         } catch {
             handle(error, doing: "load your lists")

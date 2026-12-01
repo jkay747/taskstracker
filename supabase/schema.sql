@@ -145,12 +145,16 @@ drop trigger if exists lists_touch on public.lists;
 create trigger lists_touch before update on public.lists
   for each row execute function public.touch_updated_at();
 
--- A profile row for every account, filled from the sign-up email.
+-- A profile row for every account, named from Google (or another provider) when it
+-- gives a name, otherwise from the sign-up email.
 create or replace function public.handle_new_user()
 returns trigger language plpgsql security definer set search_path = public as $$
 begin
   insert into public.profiles (id, email, display_name)
-  values (new.id, lower(new.email), coalesce(split_part(new.email, '@', 1), ''))
+  values (new.id, lower(new.email), left(coalesce(
+    nullif(btrim(new.raw_user_meta_data->>'full_name'), ''),
+    nullif(btrim(new.raw_user_meta_data->>'name'), ''),
+    split_part(new.email, '@', 1), ''), 80))
   on conflict (id) do nothing;
   return new;
 end $$;
@@ -411,3 +415,26 @@ begin
 exception when others then
   raise notice 'Completed tasks will not be removed on a schedule (%). Turn on pg_cron under Database > Extensions, then run this again. The apps still hide them when they are due.', sqlerrm;
 end $$;
+
+-- ---------------------------------------------------------------- first name for emails
+
+-- Copies each profile's name onto the sign-in account, so the sign-in email
+-- can greet people by first name ({{ .Data.first_name }} in the template).
+create or replace function public.sync_profile_name_to_auth()
+returns trigger language plpgsql security definer set search_path = '' as $$
+begin
+  if new.display_name is not null and btrim(new.display_name) <> '' then
+    update auth.users
+       set raw_user_meta_data = coalesce(raw_user_meta_data, '{}'::jsonb)
+         || jsonb_build_object('first_name', split_part(btrim(new.display_name), ' ', 1),
+                               'full_name', btrim(new.display_name))
+     where id = new.id;
+  end if;
+  return new;
+end $$;
+revoke execute on function public.sync_profile_name_to_auth() from public, anon, authenticated;
+
+drop trigger if exists sync_profile_name_to_auth on public.profiles;
+create trigger sync_profile_name_to_auth
+after insert or update of display_name on public.profiles
+for each row execute function public.sync_profile_name_to_auth();
