@@ -52,6 +52,9 @@ final class WallpaperController: ObservableObject {
     @Published var mineOnly: Bool { didSet { save() } }
     /// Fills the screen with the list's background picture, behind the desktop icons.
     @Published var usePhoto: Bool { didSet { save(); rebuild() } }
+    /// Menu bar mode: closing the window takes Kay2-Do out of the Dock, and it keeps
+    /// running from a menu bar icon, so the desktop list stays live.
+    @Published var runsInMenuBar: Bool { didSet { save(); updateDockIcon() } }
     @Published private(set) var loginError: String?
 
     private var store: Store?
@@ -77,6 +80,7 @@ final class WallpaperController: ObservableObject {
         chosenDisplays = chosen
         mineOnly = d.bool(forKey: "wallpaper.mineOnly")
         usePhoto = d.bool(forKey: "wallpaper.usePhoto")
+        runsInMenuBar = d.object(forKey: "wallpaper.menuBar") as? Bool ?? true
         screenObserver = NotificationCenter.default.addObserver(
             forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main
         ) { [weak self] _ in
@@ -97,6 +101,64 @@ final class WallpaperController: ObservableObject {
         ) { [weak self] _ in
             Task { @MainActor in self?.catchUp(restartPolling: false) }
         })
+        // Menu bar mode: the Dock icon comes back while a window is open and goes away
+        // when the last one closes.
+        refreshObservers.append(NotificationCenter.default.addObserver(
+            forName: NSWindow.didBecomeKeyNotification, object: nil, queue: .main
+        ) { note in
+            Task { @MainActor in
+                if let window = note.object as? NSWindow, Self.isAppWindow(window),
+                   NSApp.activationPolicy() != .regular {
+                    NSApp.setActivationPolicy(.regular)
+                }
+            }
+        })
+        refreshObservers.append(NotificationCenter.default.addObserver(
+            forName: NSWindow.willCloseNotification, object: nil, queue: .main
+        ) { [weak self] note in
+            let closing = note.object as? NSWindow
+            Task { @MainActor in
+                // Wait until the window is gone before counting what's left.
+                try? await Task.sleep(nanoseconds: 100_000_000)
+                self?.updateDockIcon(ignoring: closing)
+            }
+        })
+    }
+
+    // MARK: Menu bar mode
+
+    /// The app's own windows: the list and Desktop Settings, not the desktop panels or menus.
+    static func isAppWindow(_ window: NSWindow) -> Bool {
+        !(window is NSPanel) && window.canBecomeMain
+    }
+
+    private func updateDockIcon(ignoring closing: NSWindow? = nil) {
+        let windowOpen = NSApp.windows.contains { $0 !== closing && Self.isAppWindow($0) && $0.isVisible }
+        let policy: NSApplication.ActivationPolicy = runsInMenuBar && !windowOpen ? .accessory : .regular
+        if NSApp.activationPolicy() != policy { NSApp.setActivationPolicy(policy) }
+    }
+
+    /// Opened at login in menu bar mode: start quietly, with just the desktop list
+    /// and the menu bar icon.
+    func startQuietlyIfLaunchedAtLogin() {
+        guard AppDelegate.launchedAtLogin, runsInMenuBar else { return }
+        AppDelegate.launchedAtLogin = false
+        Task { @MainActor in
+            try? await Task.sleep(nanoseconds: 300_000_000)
+            NSApp.windows.filter { Self.isAppWindow($0) }.forEach { $0.close() }
+            updateDockIcon()
+        }
+    }
+
+    /// Brings the list window forward, opening one if none is open.
+    func showMainWindow(_ open: () -> Void) {
+        NSApp.setActivationPolicy(.regular)
+        NSApp.activate()
+        if let window = NSApp.windows.first(where: { $0.identifier?.rawValue.hasPrefix(Kay2DoApp.mainWindowID) == true || (Self.isAppWindow($0) && $0.title != "Desktop Settings") }) {
+            window.makeKeyAndOrderFront(nil)
+        } else {
+            open()
+        }
     }
 
     /// Fetches the list now (at most every few seconds) so the desktop and the
@@ -126,6 +188,7 @@ final class WallpaperController: ObservableObject {
         d.set(chosenDisplays.sorted(), forKey: "wallpaper.displays")
         d.set(mineOnly, forKey: "wallpaper.mineOnly")
         d.set(usePhoto, forKey: "wallpaper.usePhoto")
+        d.set(runsInMenuBar, forKey: "wallpaper.menuBar")
     }
 
     // MARK: Displays
@@ -261,6 +324,7 @@ final class WallpaperController: ObservableObject {
     // MARK: Opening the app from the desktop
 
     func openApp() {
+        NSApp.setActivationPolicy(.regular)
         NSApp.activate()
         if let window = NSApp.windows.first(where: { !($0 is DesktopPanel) && $0.canBecomeMain && $0.isVisible }) {
             window.makeKeyAndOrderFront(nil)
@@ -324,6 +388,43 @@ struct WallpaperMenu: View {
             get: { wall.opensAtLogin },
             set: { wall.setOpensAtLogin($0) }
         ))
+        Toggle("Keep Running in the Menu Bar", isOn: $wall.runsInMenuBar)
     }
+}
+
+/// The menu under the Kay2-Do icon in the menu bar.
+struct MenuBarContent: View {
+    @EnvironmentObject private var store: Store
+    @ObservedObject private var wall = WallpaperController.shared
+    @Environment(\.openWindow) private var openWindow
+
+    var body: some View {
+        Button("Open Kay2-Do") {
+            wall.showMainWindow { openWindow(id: Kay2DoApp.mainWindowID) }
+        }
+        Button("Refresh Now") { store.refreshNow() }
+            .disabled(store.phase != .ready)
+        Divider()
+        Menu("Desktop") { WallpaperMenu() }
+        Divider()
+        Button("Quit Kay2-Do") { NSApp.terminate(nil) }
+            .keyboardShortcut("q")
+    }
+}
+
+/// Notes whether macOS opened Kay2-Do as a login item, and keeps it running
+/// after its last window closes.
+final class AppDelegate: NSObject, NSApplicationDelegate {
+    static var launchedAtLogin = false
+
+    func applicationWillFinishLaunching(_ notification: Notification) {
+        if let event = NSAppleEventManager.shared().currentAppleEvent,
+           event.eventID == AEEventID(kAEOpenApplication),
+           event.paramDescriptor(forKeyword: AEKeyword(keyAEPropData))?.enumCodeValue == OSType(keyAELaunchedAsLogInItem) {
+            Self.launchedAtLogin = true
+        }
+    }
+
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
 }
 #endif

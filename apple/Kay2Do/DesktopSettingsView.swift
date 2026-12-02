@@ -78,6 +78,9 @@ struct DesktopSettingsView: View {
                 if let error = wall.loginError {
                     Text(error).font(.caption).foregroundStyle(.red)
                 }
+                Toggle("Keep Running in the Menu Bar", isOn: $wall.runsInMenuBar)
+            } footer: {
+                Text("When you close the window, Kay2-Do leaves the Dock and keeps the desktop list up to date from the menu bar icon. With Open at Login also on, it starts quietly that way when you log in.")
             }
         }
         .formStyle(.grouped)

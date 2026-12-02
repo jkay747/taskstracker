@@ -2,16 +2,24 @@ import SwiftUI
 
 @main
 struct Kay2DoApp: App {
+    static let mainWindowID = "main"
     @StateObject private var store = Store()
     @Environment(\.scenePhase) private var scenePhase
+    #if os(macOS)
+    @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
+    @ObservedObject private var wall = WallpaperController.shared
+    #endif
 
     var body: some Scene {
-        WindowGroup {
+        WindowGroup(id: Self.mainWindowID) {
             RootView()
                 .environmentObject(store)
                 .onOpenURL { store.open($0) }
                 #if os(macOS)
-                .onAppear { WallpaperController.shared.attach(store) }
+                .onAppear {
+                    WallpaperController.shared.attach(store)
+                    WallpaperController.shared.startQuietlyIfLaunchedAtLogin()
+                }
                 #endif
         }
         .onChange(of: scenePhase) { _, phase in
@@ -32,6 +40,11 @@ struct Kay2DoApp: App {
                 .environmentObject(store)
         }
         .windowResizability(.contentMinSize)
+
+        MenuBarExtra("Kay2-Do", systemImage: "checklist", isInserted: $wall.runsInMenuBar) {
+            MenuBarContent()
+                .environmentObject(store)
+        }
         #endif
     }
 }
