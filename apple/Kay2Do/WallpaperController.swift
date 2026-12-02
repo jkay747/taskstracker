@@ -57,6 +57,11 @@ final class WallpaperController: ObservableObject {
     private var store: Store?
     private var panels: [DesktopPanel] = []
     private var screenObserver: NSObjectProtocol?
+    /// Keeps macOS from napping the app (which slows its refresh timer to a crawl)
+    /// while the list is on the desktop.
+    private var keepAwake: NSObjectProtocol?
+    private var refreshObservers: [NSObjectProtocol] = []
+    private var lastRefresh = Date.distantPast
 
     private init() {
         let d = UserDefaults.standard
@@ -77,6 +82,31 @@ final class WallpaperController: ObservableObject {
         ) { [weak self] _ in
             Task { @MainActor in self?.rebuild() }
         }
+        // Catch up right away when the Mac wakes, the screen unlocks, you switch
+        // Spaces, or you come back to Kay2-Do, instead of waiting for the next refresh.
+        let workspace = NSWorkspace.shared.notificationCenter
+        for name in [NSWorkspace.didWakeNotification, NSWorkspace.screensDidWakeNotification,
+                     NSWorkspace.sessionDidBecomeActiveNotification, NSWorkspace.activeSpaceDidChangeNotification] {
+            refreshObservers.append(workspace.addObserver(forName: name, object: nil, queue: .main) { [weak self] note in
+                let restart = note.name == NSWorkspace.didWakeNotification
+                Task { @MainActor in self?.catchUp(restartPolling: restart) }
+            })
+        }
+        refreshObservers.append(NotificationCenter.default.addObserver(
+            forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor in self?.catchUp(restartPolling: false) }
+        })
+    }
+
+    /// Fetches the list now (at most every few seconds) so the desktop and the
+    /// app window show the latest tasks.
+    private func catchUp(restartPolling: Bool) {
+        guard let store, store.phase == .ready else { return }
+        if restartPolling, isOn { store.startPolling() }
+        guard Date().timeIntervalSince(lastRefresh) > 3 else { return }
+        lastRefresh = Date()
+        store.refreshNow()
     }
 
     /// Called once the app's data store exists; restores the desktop list if it was on.
@@ -138,6 +168,14 @@ final class WallpaperController: ObservableObject {
         guard let store else { return }
         // Keep refreshing while the app is in the background, so the desktop stays current.
         store.keepsRefreshing = isOn
+        if isOn, keepAwake == nil {
+            keepAwake = ProcessInfo.processInfo.beginActivity(
+                options: .userInitiatedAllowingIdleSystemSleep,
+                reason: "Keeping the to-do list on the desktop up to date")
+        } else if !isOn, let token = keepAwake {
+            ProcessInfo.processInfo.endActivity(token)
+            keepAwake = nil
+        }
         guard isOn else { return }
         if store.phase == .ready { store.startPolling() }
 
