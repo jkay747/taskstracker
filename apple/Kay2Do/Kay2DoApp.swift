@@ -7,7 +7,7 @@ struct Kay2DoApp: App {
     @Environment(\.scenePhase) private var scenePhase
     #if os(macOS)
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
-    @ObservedObject private var wall = WallpaperController.shared
+    @AppStorage("wallpaper.menuBar") private var menuBarShown = true
     #endif
 
     var body: some Scene {
@@ -41,7 +41,14 @@ struct Kay2DoApp: App {
         }
         .windowResizability(.contentMinSize)
 
-        MenuBarExtra("Kay2-Do", systemImage: "checklist", isInserted: $wall.runsInMenuBar) {
+        MenuBarExtra("Kay2-Do", systemImage: "checklist", isInserted: Binding(
+            get: { menuBarShown },
+            set: { shown in
+                if shown != WallpaperController.shared.runsInMenuBar {
+                    WallpaperController.shared.runsInMenuBar = shown
+                }
+            }
+        )) {
             MenuBarContent()
                 .environmentObject(store)
         }
