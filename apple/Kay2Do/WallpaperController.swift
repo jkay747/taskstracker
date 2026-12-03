@@ -442,5 +442,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
+
+    /// Only one Kay2-Do at a time. Two copies (say, one opened at login and a newer
+    /// build from Xcode) would each draw their own layers over the desktop, and the
+    /// stale one can block clicks on desktop icons. The copy that just started wins.
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        guard let id = Bundle.main.bundleIdentifier else { return }
+        let me = NSRunningApplication.current
+        let others = NSRunningApplication.runningApplications(withBundleIdentifier: id)
+            .filter { $0.processIdentifier != me.processIdentifier }
+        guard !others.isEmpty else { return }
+        others.forEach { $0.terminate() }
+        // A copy too old or too stuck to quit when asked is stopped after a moment.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 3) {
+            others.filter { !$0.isTerminated }.forEach { $0.forceTerminate() }
+        }
+    }
 }
 #endif
