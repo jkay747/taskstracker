@@ -4,7 +4,8 @@ import SwiftUI
 import Vision
 
 /// How a desktop picture sits on a screen: the point of the picture to keep in the
-/// middle (0…1 across and down) and how far to zoom in past "just fills the screen".
+/// middle (0…1 across and down) and how far to zoom: 1 just fills the screen, more
+/// zooms in, less zooms out until the whole picture shows (the rest is a soft blur).
 struct Framing: Codable, Equatable {
     var x: Double = 0.5
     var y: Double = 0.5
@@ -13,7 +14,16 @@ struct Framing: Codable, Equatable {
     var manual = false
 
     static let centered = Framing()
-    static let zoomRange: ClosedRange<Double> = 1...4
+    static let maxZoom = 4.0
+
+    /// The zoom that shows the whole picture in a frame of this shape: 1 when the
+    /// shapes match, less the more they differ.
+    static func fitZoom(image: CGSize, frame: CGSize) -> Double {
+        guard image.width > 0, image.height > 0, frame.width > 0, frame.height > 0 else { return 1 }
+        let fill = max(frame.width / image.width, frame.height / image.height)
+        let fit = min(frame.width / image.width, frame.height / image.height)
+        return Double(fit / fill)
+    }
 }
 
 /// Framing for each picture, kept on this Mac. Until someone adjusts a picture by
@@ -120,11 +130,24 @@ struct FramedImage: View {
     var body: some View {
         GeometryReader { geo in
             let layout = FramedLayout(image: image.size, in: geo.size, framing: framing)
-            Image(nsImage: image)
-                .resizable()
-                .interpolation(.high)
-                .frame(width: layout.size.width, height: layout.size.height)
-                .offset(x: layout.origin.x, y: layout.origin.y)
+            ZStack(alignment: .topLeading) {
+                if !layout.covers(geo.size) {
+                    // Zoomed out past filling the screen: a blurred, dimmed copy fills the edges.
+                    Image(nsImage: image)
+                        .resizable()
+                        .scaledToFill()
+                        .frame(width: geo.size.width, height: geo.size.height)
+                        .blur(radius: max(geo.size.width, geo.size.height) / 40, opaque: true)
+                        .overlay(Color.black.opacity(0.28))
+                        .clipped()
+                }
+                Image(nsImage: image)
+                    .resizable()
+                    .interpolation(.high)
+                    .antialiased(true)
+                    .frame(width: layout.size.width, height: layout.size.height)
+                    .offset(x: layout.origin.x, y: layout.origin.y)
+            }
         }
         .clipped()
     }
@@ -139,11 +162,26 @@ struct FramedLayout {
         guard image.width > 0, image.height > 0, frame.width > 0, frame.height > 0 else {
             size = frame; origin = .zero; return
         }
-        let scale = max(frame.width / image.width, frame.height / image.height) * CGFloat(framing.zoom)
+        // Never smaller than the whole picture fitting (a framing made for a display of
+        // another shape can ask for less).
+        let zoom = max(framing.zoom, Framing.fitZoom(image: image, frame: frame))
+        let scale = max(frame.width / image.width, frame.height / image.height) * CGFloat(zoom)
         size = CGSize(width: image.width * scale, height: image.height * scale)
-        let x = frame.width / 2 - CGFloat(framing.x) * size.width
-        let y = frame.height / 2 - CGFloat(framing.y) * size.height
-        origin = CGPoint(x: min(0, max(frame.width - size.width, x)), y: min(0, max(frame.height - size.height, y)))
+        origin = CGPoint(
+            x: Self.place(size.width, in: frame.width, center: CGFloat(framing.x)),
+            y: Self.place(size.height, in: frame.height, center: CGFloat(framing.y)))
+    }
+
+    /// Along one side: centered when the picture is narrower than the frame, otherwise
+    /// as near to the chosen point as the picture's edges allow.
+    private static func place(_ length: CGFloat, in frame: CGFloat, center: CGFloat) -> CGFloat {
+        if length <= frame { return (frame - length) / 2 }
+        return min(0, max(frame - length, frame / 2 - center * length))
+    }
+
+    /// True when the picture covers the whole frame (no blurred edges needed).
+    func covers(_ frame: CGSize) -> Bool {
+        size.width >= frame.width - 0.5 && size.height >= frame.height - 0.5
     }
 
     /// The framing that reproduces this picture's current position: the point now in
@@ -164,12 +202,16 @@ struct FramingEditor: View {
     let value: String
     /// Width ÷ height of the display being previewed.
     let aspect: CGFloat
+    /// That display's size in pixels, to warn when the picture is too small for it.
+    var screenPixels: CGSize? = nil
 
     @ObservedObject private var framing = PhotoFraming.shared
     @State private var dragStart: Framing?
     @State private var pinchStart: Framing?
 
     private var current: Framing { framing.framing(for: value) }
+    /// Zoomed all the way out: the whole picture shows on this display.
+    private var minZoom: Double { Framing.fitZoom(image: image.size, frame: CGSize(width: aspect, height: 1)) }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -195,10 +237,13 @@ struct FramingEditor: View {
 
             HStack(spacing: 10) {
                 Image(systemName: "minus.magnifyingglass").foregroundStyle(.secondary)
-                Slider(value: Binding(get: { current.zoom }, set: { setZoom($0) }), in: Framing.zoomRange)
+                Slider(value: Binding(get: { max(current.zoom, minZoom) }, set: { setZoom($0) }),
+                       in: min(minZoom, 0.999)...Framing.maxZoom)
                     .frame(maxWidth: 220)
                 Image(systemName: "plus.magnifyingglass").foregroundStyle(.secondary)
                 Spacer()
+                Button("Whole Picture") { framing.set(Framing(zoom: minZoom, manual: true), for: value) }
+                    .help("Zoom out until the whole picture shows, with a soft blur around it")
                 Button {
                     framing.autoFrame(image, for: value)
                 } label: {
@@ -209,8 +254,33 @@ struct FramingEditor: View {
                 Button("Center") { framing.set(Framing(manual: true), for: value) }
             }
             Text(caption).font(.caption).foregroundStyle(.secondary)
+            if let warning = resolutionWarning {
+                Label(warning, systemImage: "exclamationmark.triangle")
+                    .font(.caption).foregroundStyle(.orange)
+            }
         }
         .onAppear { framing.autoFrameIfNeeded(image, for: value) }
+    }
+
+    /// The picture's real size in pixels (an NSImage's size is in points, which depends on its DPI).
+    private var pixelSize: CGSize {
+        let rep = image.representations.max { $0.pixelsWide * $0.pixelsHigh < $1.pixelsWide * $1.pixelsHigh }
+        guard let rep, rep.pixelsWide > 0, rep.pixelsHigh > 0 else { return image.size }
+        return CGSize(width: rep.pixelsWide, height: rep.pixelsHigh)
+    }
+
+    /// Says so when the picture, framed as it is now, gets stretched past about twice its
+    /// own pixels on this display, which is when it starts to look soft.
+    private var resolutionWarning: String? {
+        guard let screen = screenPixels, screen.width > 0, screen.height > 0 else { return nil }
+        let pixels = pixelSize
+        let layout = FramedLayout(image: pixels, in: screen, framing: current)
+        let stretch = layout.size.width / max(pixels.width, 1)
+        guard stretch > 2 else { return nil }
+        let size = "\(Int(pixels.width))×\(Int(pixels.height))"
+        return current.zoom > minZoom + 0.01
+            ? "This picture is only \(size) pixels, so it looks soft this big. Zoom out, or upload a larger version."
+            : "This picture is only \(size) pixels, smaller than this display. Upload a larger version for a sharper desktop."
     }
 
     private var caption: String {
@@ -250,7 +320,7 @@ struct FramingEditor: View {
 
     private func setZoom(_ zoom: Double, in size: CGSize? = nil) {
         var next = current
-        next.zoom = min(max(zoom, Framing.zoomRange.lowerBound), Framing.zoomRange.upperBound)
+        next.zoom = min(max(zoom, minZoom), Framing.maxZoom)
         next.manual = true
         if let size { next = FramedLayout.reachable(next, image: image.size, in: size) }
         framing.set(next, for: value)

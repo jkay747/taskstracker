@@ -6,6 +6,9 @@ import SwiftUI
 /// until they're removed (by hand, or automatically: List settings).
 struct WallpaperView: View {
     let fillsScreen: Bool
+    /// Where the cards are, in the window's coordinates (top left origin). The desktop
+    /// window takes clicks only there and lets the rest through to the desktop icons.
+    var onHitRegions: ([CGRect]) -> Void = { _ in }
 
     @EnvironmentObject private var store: Store
     @EnvironmentObject private var wall: WallpaperController
@@ -30,6 +33,7 @@ struct WallpaperView: View {
             }
         }
         .padding(fillsScreen ? 32 : 0)
+        .onPreferenceChange(DesktopHitRegions.self) { onHitRegions($0) }
     }
 
     // MARK: Layouts
@@ -139,6 +143,9 @@ struct WallpaperView: View {
             .padding(20 * scale)
             .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
             .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(.primary.opacity(0.08)))
+            .background(GeometryReader { geo in
+                Color.clear.preference(key: DesktopHitRegions.self, value: [geo.frame(in: .global)])
+            })
     }
 
     // MARK: Data
@@ -164,6 +171,12 @@ struct WallpaperView: View {
     private func display(_ size: CGFloat) -> Font { .system(size: size * scale, weight: .semibold, design: .serif).italic() }
     private func body(_ size: CGFloat) -> Font { .system(size: size * scale) }
     private func label(_ size: CGFloat) -> Font { .system(size: size * scale, weight: .bold).width(.expanded) }
+}
+
+/// The frames of the cards on the desktop, gathered from every card.
+struct DesktopHitRegions: PreferenceKey {
+    static var defaultValue: [CGRect] = []
+    static func reduce(value: inout [CGRect], nextValue: () -> [CGRect]) { value += nextValue() }
 }
 
 private struct WallTaskRow: View {

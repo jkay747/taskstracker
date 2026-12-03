@@ -22,6 +22,14 @@ struct DesktopSettingsView: View {
         return frame.height > 0 ? frame.width / frame.height : 16 / 10
     }
 
+    /// That display's size in pixels (Retina displays have two or more per point).
+    private var previewPixels: CGSize? {
+        let id = (displays.first { wall.shows(on: $0.id) } ?? displays.first)?.id
+        guard let screen = NSScreen.screens.first(where: { DisplayInfo.id(of: $0) == id }) else { return nil }
+        return CGSize(width: screen.frame.width * screen.backingScaleFactor,
+                      height: screen.frame.height * screen.backingScaleFactor)
+    }
+
     var body: some View {
         Form {
             Section {
@@ -56,7 +64,7 @@ struct DesktopSettingsView: View {
                              : "This list has no background picture yet. Its owner or an editor can choose one.")
                             .foregroundStyle(.secondary)
                     } else if let photo {
-                        FramingEditor(image: photo, value: store.background.value, aspect: previewAspect)
+                        FramingEditor(image: photo, value: store.background.value, aspect: previewAspect, screenPixels: previewPixels)
                     } else {
                         HStack(spacing: 8) {
                             ProgressView().controlSize(.small)

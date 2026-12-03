@@ -71,6 +71,11 @@ final class WallpaperController: ObservableObject {
     private var keepAwake: NSObjectProtocol?
     private var refreshObservers: [NSObjectProtocol] = []
     private var lastRefresh = Date.distantPast
+    /// Watches the pointer so the desktop list takes clicks only over its cards.
+    private var pointerMonitor: Any?
+    /// Runs while the pointer is over a card, to notice when it leaves (the list's own
+    /// window gets those moves, so the monitor above doesn't see them).
+    private var hoverTimer: Timer?
 
     private init() {
         let d = UserDefaults.standard
@@ -242,6 +247,7 @@ final class WallpaperController: ObservableObject {
     private func rebuild() {
         panels.forEach { $0.orderOut(nil) }
         panels.removeAll()
+        stopTrackingPointer()
         guard let store else { return }
         // Keep refreshing while the app is in the background, so the desktop stays current.
         store.keepsRefreshing = isOn
@@ -294,9 +300,15 @@ final class WallpaperController: ObservableObject {
             panel.collectionBehavior = [.canJoinAllSpaces, .stationary, .ignoresCycle, .fullScreenNone]
             let base = CGWindowLevelForKey(clickable ? .desktopIconWindow : .desktopWindow)
             panel.level = NSWindow.Level(rawValue: Int(base) + 1)
-            panel.ignoresMouseEvents = !clickable
+            // Clickable: above the desktop icons, but only the cards take clicks. Everywhere
+            // else (the gaps in Full Screen) clicks go through to the icons and the desktop.
+            panel.ignoresMouseEvents = true
+            panel.takesClicksOnlyOnCards = clickable
 
-            let root = WallpaperView(fillsScreen: position == .full)
+            let root = WallpaperView(fillsScreen: position == .full, onHitRegions: { [weak self, weak panel] regions in
+                    panel?.cardRegions = regions
+                    self?.updatePointer()
+                })
                 .environmentObject(store)
                 .environmentObject(self)
             let host = DesktopHostingView(rootView: AnyView(root))
@@ -305,6 +317,44 @@ final class WallpaperController: ObservableObject {
             panel.setFrame(frame, display: true)
             panel.orderFront(nil)
             panels.append(panel)
+        }
+        if clickable { startTrackingPointer() }
+    }
+
+    // MARK: Clicks over the cards only
+
+    private func startTrackingPointer() {
+        guard pointerMonitor == nil else { return }
+        // Moves over other apps and the desktop (where clicks pass through the list).
+        pointerMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.mouseMoved, .leftMouseDragged, .rightMouseDragged]) { [weak self] _ in
+            MainActor.assumeIsolated { self?.updatePointer() }
+        }
+        updatePointer()
+    }
+
+    private func stopTrackingPointer() {
+        if let monitor = pointerMonitor { NSEvent.removeMonitor(monitor) }
+        pointerMonitor = nil
+        hoverTimer?.invalidate()
+        hoverTimer = nil
+    }
+
+    /// Lets each desktop list window take clicks if the pointer is over one of its cards.
+    private func updatePointer() {
+        let point = NSEvent.mouseLocation
+        var overCard = false
+        for panel in panels where panel.takesClicksOnlyOnCards {
+            if panel.updateClicks(at: point) { overCard = true }
+        }
+        if overCard, hoverTimer == nil {
+            let timer = Timer(timeInterval: 0.1, repeats: true) { [weak self] _ in
+                MainActor.assumeIsolated { self?.updatePointer() }
+            }
+            RunLoop.main.add(timer, forMode: .common)
+            hoverTimer = timer
+        } else if !overCard {
+            hoverTimer?.invalidate()
+            hoverTimer = nil
         }
     }
 
@@ -356,6 +406,28 @@ final class WallpaperController: ObservableObject {
 final class DesktopPanel: NSPanel {
     override var canBecomeKey: Bool { false }
     override var canBecomeMain: Bool { false }
+
+    /// The clickable desktop list: takes clicks over its cards and nowhere else.
+    var takesClicksOnlyOnCards = false
+    /// The cards' frames in the content view, top left origin (SwiftUI's global space).
+    var cardRegions: [CGRect] = []
+
+    /// Turns clicks on when `screenPoint` is over a card and off when it isn't. Returns
+    /// whether it's over a card. Leaves things alone mid-drag, so a scroll or drag that
+    /// started on a card isn't cut off.
+    @discardableResult
+    func updateClicks(at screenPoint: NSPoint) -> Bool {
+        guard takesClicksOnlyOnCards, isVisible, let content = contentView else { return false }
+        var over = false
+        if frame.contains(screenPoint) {
+            let p = convertPoint(fromScreen: screenPoint)
+            let top = CGPoint(x: p.x, y: content.bounds.height - p.y)
+            over = cardRegions.contains { $0.insetBy(dx: -4, dy: -4).contains(top) }
+        }
+        if NSEvent.pressedMouseButtons != 0 && !ignoresMouseEvents { return true }
+        if ignoresMouseEvents == over { ignoresMouseEvents = !over }
+        return over
+    }
 }
 
 /// Lets the first click on the desktop list press a button, even though
