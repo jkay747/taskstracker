@@ -54,7 +54,13 @@ final class WallpaperController: ObservableObject {
     @Published var usePhoto: Bool { didSet { save(); rebuild() } }
     /// Menu bar mode: closing the window takes Kay2-Do out of the Dock, and it keeps
     /// running from a menu bar icon, so the desktop list stays live.
-    @Published var runsInMenuBar: Bool { didSet { save(); updateDockIcon() } }
+    @Published var runsInMenuBar: Bool {
+        didSet {
+            guard runsInMenuBar != oldValue else { return }
+            save()
+            updateDockIcon()
+        }
+    }
     @Published private(set) var loginError: String?
 
     private var store: Store?
@@ -106,10 +112,12 @@ final class WallpaperController: ObservableObject {
         refreshObservers.append(NotificationCenter.default.addObserver(
             forName: NSWindow.didBecomeKeyNotification, object: nil, queue: .main
         ) { note in
-            Task { @MainActor in
-                if let window = note.object as? NSWindow, Self.isAppWindow(window),
-                   NSApp.activationPolicy() != .regular {
-                    NSApp.setActivationPolicy(.regular)
+            guard let window = note.object as? NSWindow else { return }
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated {
+                    if Self.isAppWindow(window), NSApp.activationPolicy() != .regular {
+                        NSApp.setActivationPolicy(.regular)
+                    }
                 }
             }
         })
@@ -132,7 +140,12 @@ final class WallpaperController: ObservableObject {
         !(window is NSPanel) && window.canBecomeMain
     }
 
+    /// Set a few seconds after launch; until then the Dock icon is left alone, so
+    /// windows SwiftUI opens and closes while starting up can't flip it back and forth.
+    private var launchSettled = false
+
     private func updateDockIcon(ignoring closing: NSWindow? = nil) {
+        guard launchSettled else { return }
         let windowOpen = NSApp.windows.contains { $0 !== closing && Self.isAppWindow($0) && $0.isVisible }
         let policy: NSApplication.ActivationPolicy = runsInMenuBar && !windowOpen ? .accessory : .regular
         if NSApp.activationPolicy() != policy { NSApp.setActivationPolicy(policy) }
@@ -141,11 +154,12 @@ final class WallpaperController: ObservableObject {
     /// Opened at login in menu bar mode: start quietly, with just the desktop list
     /// and the menu bar icon.
     func startQuietlyIfLaunchedAtLogin() {
-        guard AppDelegate.launchedAtLogin, runsInMenuBar else { return }
+        let quiet = AppDelegate.launchedAtLogin && runsInMenuBar
         AppDelegate.launchedAtLogin = false
         Task { @MainActor in
-            try? await Task.sleep(nanoseconds: 300_000_000)
-            NSApp.windows.filter { Self.isAppWindow($0) }.forEach { $0.close() }
+            try? await Task.sleep(nanoseconds: quiet ? 300_000_000 : 2_000_000_000)
+            launchSettled = true
+            if quiet { NSApp.windows.filter { Self.isAppWindow($0) }.forEach { $0.close() } }
             updateDockIcon()
         }
     }
@@ -309,7 +323,8 @@ final class WallpaperController: ObservableObject {
 
     // MARK: Open at Login
 
-    var opensAtLogin: Bool { SMAppService.mainApp.status == .enabled }
+    /// Read once and after each change, not on every redraw of the menus.
+    private(set) lazy var opensAtLogin: Bool = SMAppService.mainApp.status == .enabled
 
     func setOpensAtLogin(_ on: Bool) {
         do {
@@ -319,6 +334,7 @@ final class WallpaperController: ObservableObject {
             loginError = error.localizedDescription
         }
         objectWillChange.send()
+        opensAtLogin = SMAppService.mainApp.status == .enabled
     }
 
     // MARK: Opening the app from the desktop
