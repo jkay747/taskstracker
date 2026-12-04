@@ -1,0 +1,94 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#142233"/>
+      <stop offset="1" stop-color="#0b1118"/>
+    </linearGradient>
+    <linearGradient id="sky" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#1c3f8f"/>
+      <stop offset="0.45" stop-color="#3f86cf"/>
+      <stop offset="0.78" stop-color="#9cc8e8"/>
+      <stop offset="1" stop-color="#f6c99a"/>
+    </linearGradient>
+    <linearGradient id="lit" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#fff3ea"/>
+      <stop offset="0.35" stop-color="#ffffff"/>
+      <stop offset="1" stop-color="#d9e4ef"/>
+    </linearGradient>
+    <linearGradient id="shade" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#b9c6dc"/>
+      <stop offset="1" stop-color="#6f86a8"/>
+    </linearGradient>
+    <linearGradient id="far" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#7fa6d1"/>
+      <stop offset="1" stop-color="#5c82b3"/>
+    </linearGradient>
+    <linearGradient id="hill" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#2d6b55"/>
+      <stop offset="1" stop-color="#173a30"/>
+    </linearGradient>
+    <linearGradient id="rim" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#f4efe6"/>
+      <stop offset="1" stop-color="#c9c2b6"/>
+    </linearGradient>
+    <radialGradient id="glow"><stop offset="0" stop-color="#ffe6c2" stop-opacity="0.55"/><stop offset="1" stop-color="#ffe6c2" stop-opacity="0"/></radialGradient>
+    <clipPath id="hex">
+      <path d="M512 150 L825 331 L825 693 L512 874 L199 693 L199 331 Z"/>
+    </clipPath>
+    <filter id="soft" x="-20%" y="-20%" width="140%" height="140%">
+      <feDropShadow dx="0" dy="14" stdDeviation="18" flood-color="#000" flood-opacity="0.45"/>
+    </filter>
+  </defs>
+
+  <rect width="1024" height="1024" fill="url(#bg)"/>
+  <g transform="translate(512 512) scale(1.12) translate(-512 -512)">
+
+  <g filter="url(#soft)">
+    <path d="M512 150 L825 331 L825 693 L512 874 L199 693 L199 331 Z" fill="url(#sky)"/>
+  </g>
+
+  <g clip-path="url(#hex)">
+    <circle cx="660" cy="430" r="230" fill="url(#glow)"/>
+
+    <!-- distant ranges -->
+    <path d="M150 600 L250 520 L320 555 L380 505 L450 570 L560 530 L650 580 L730 515 L880 600 L900 900 L120 900 Z" fill="url(#far)" opacity="0.85"/>
+
+    <!-- K2: lit west face and shadowed east face, with the shoulder on the right -->
+    <path d="M200 700 L300 600 L350 525 L400 482 L440 405 L470 362 L512 250 L534 330 L520 420 L496 520 L512 700 Z" fill="url(#lit)"/>
+    <path d="M512 250 L560 345 L590 378 L622 420 L680 430 L722 482 L770 560 L830 700 L512 700 L496 520 L520 420 L534 330 Z" fill="url(#shade)"/>
+    <!-- alpenglow on the summit pyramid -->
+    <path d="M512 250 L530 315 L500 300 Z" fill="#ffd0b4" opacity="0.6"/>
+    <path d="M512 250 L548 322 L530 315 Z" fill="#e7b7a8" opacity="0.45"/>
+    <!-- rock buttresses -->
+    <path d="M545 430 L585 470 L572 560 L605 640 L560 700 L540 600 L555 520 Z" fill="#4c6285" opacity="0.55"/>
+    <path d="M640 470 L690 520 L700 600 L740 700 L680 700 L668 600 L650 540 Z" fill="#4c6285" opacity="0.5"/>
+    <path d="M420 470 L450 500 L430 560 L445 620 L400 650 L410 580 L400 520 Z" fill="#9fb0c8" opacity="0.5"/>
+    <path d="M470 420 L486 460 L470 520 L462 470 Z" fill="#9fb0c8" opacity="0.45"/>
+
+    <!-- summit flag -->
+    <line x1="512" y1="252" x2="512" y2="196" stroke="#1b2633" stroke-width="7" stroke-linecap="round"/>
+    <path d="M515 198 L562 213 L515 230 Z" fill="#e8553f"/>
+
+    <!-- foreground hills -->
+    <path d="M140 700 Q300 660 430 690 T700 680 T900 700 L900 900 L120 900 Z" fill="url(#hill)"/>
+
+    <!-- autumn trees -->
+    <g>
+      <path d="M250 740 L280 650 L310 740 Z" fill="#e0662f"/>
+      <path d="M296 760 L334 655 L372 760 Z" fill="#c8402b"/>
+      <path d="M356 780 L388 700 L420 780 Z" fill="#f29a38"/>
+      <path d="M410 800 L438 730 L466 800 Z" fill="#1f4d3f"/>
+      <path d="M600 800 L630 725 L660 800 Z" fill="#1f4d3f"/>
+      <path d="M640 770 L676 670 L712 770 Z" fill="#f29a38"/>
+      <path d="M696 755 L734 650 L772 755 Z" fill="#e0662f"/>
+      <path d="M752 735 L782 655 L812 735 Z" fill="#c8402b"/>
+      <path d="M470 820 L500 745 L530 820 Z" fill="#e0662f"/>
+      <path d="M528 825 L556 755 L584 825 Z" fill="#f2b23e"/>
+    </g>
+    <path d="M150 830 Q512 790 900 835 L900 900 L120 900 Z" fill="#12302a"/>
+  </g>
+
+  <!-- badge rim -->
+  <path d="M512 150 L825 331 L825 693 L512 874 L199 693 L199 331 Z" fill="none" stroke="url(#rim)" stroke-width="16" stroke-linejoin="round"/>
+  </g>
+</svg>
