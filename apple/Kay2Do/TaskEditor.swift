@@ -15,6 +15,7 @@ struct TaskEditor: View {
     /// "New Category…" picked: the name typed for it, created when the task is saved.
     @State private var addingCategory = false
     @State private var newCategoryName = ""
+    @FocusState private var namingCategory: Bool
     private static let newCategoryTag = "__new_category__"
 
     init(original: TaskItem, isNew: Bool, onClose: @escaping () -> Void) {
@@ -99,6 +100,8 @@ struct TaskEditor: View {
                 set: { value in
                     if value == Self.newCategoryTag {
                         addingCategory = true
+                        // Put the cursor in the name field right away.
+                        DispatchQueue.main.async { namingCategory = true }
                     } else {
                         addingCategory = false
                         draft.categoryKey = value.isEmpty ? nil : value
@@ -117,7 +120,10 @@ struct TaskEditor: View {
                 }
             }
             if addingCategory {
-                TextField("New category name", text: $newCategoryName)
+                // The title is the row's label in a Mac form; the prompt shows inside the field.
+                TextField("Category name", text: $newCategoryName, prompt: Text("Type the new category's name"))
+                    .focused($namingCategory)
+                    .onSubmit { if canSave { save() } }
                     .onChange(of: newCategoryName) { _, name in
                         if name.count > 40 { newCategoryName = String(name.prefix(40)) }
                     }
