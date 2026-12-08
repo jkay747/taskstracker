@@ -331,6 +331,7 @@ textarea.copybox { width: 100%; min-height: 96px; border: 1px solid var(--rule);
       <div class="field"><label class="label" for="fCat">Category</label><select id="fCat"></select></div>
       <div class="field"><label class="label" for="fDue">Due</label><input id="fDue" type="date"></div>
     </div>
+    <div class="field" id="fNewCatRow" hidden><label class="label" for="fNewCat">New category</label><input id="fNewCat" type="text" maxlength="40" placeholder="Name it; it's added when you save"></div>
     <div class="field">
       <label class="label" for="fOwnerIn">Owner</label>
       <div class="picker"><div class="chips" id="ownerChips"></div><input id="fOwnerIn" type="text" autocomplete="off" placeholder="Pick someone on this list, or type a name or email"><div class="menu" id="ownerMenu" hidden></div></div>
@@ -1143,8 +1144,11 @@ textarea.copybox { width: 100%; min-height: 96px; border: 1px solid var(--rule);
     $("edReadNote").textContent = "Only this task's owner, the people on it, or the list's editors can change it.";
     $("fTitle").value = draft.isNew ? "" : draft.title;
     const fc = $("fCat");
-    fc.replaceChildren(...S.cats.map(c => h("option", { value: c.key, text: c.label })), catOf(draft.category) === UNCAT ? h("option", { value: draft.category, text: "Uncategorized" }) : null);
+    const canAddCat = editable && isManager() && S.cats.length < 12;
+    fc.replaceChildren(...S.cats.map(c => h("option", { value: c.key, text: c.label })), catOf(draft.category) === UNCAT ? h("option", { value: draft.category, text: "Uncategorized" }) : null,
+      canAddCat ? h("option", { value: NEW_CAT, text: "New category…" }) : null);
     fc.value = draft.category;
+    $("fNewCat").value = ""; $("fNewCat").setCustomValidity(""); $("fNewCatRow").hidden = true;
     setEditorColor();
     $("fDue").value = draft.due || "";
     $("fPrio").checked = draft.priority;
@@ -1181,8 +1185,31 @@ textarea.copybox { width: 100%; min-height: 96px; border: 1px solid var(--rule);
   }
   ["fSnooze", "fSnoozeDays", "fDone"].forEach(id => $(id).addEventListener("input", drawEditorSnooze));
   $("fSnooze").addEventListener("change", () => { if ($("fSnooze").checked) askNotify(); });
+  const NEW_CAT = "__newcat";
   function setEditorColor() { $("editor").style.setProperty("--cat", colorVar(catOf($("fCat").value).color)); }
-  $("fCat").addEventListener("change", setEditorColor);
+  $("fCat").addEventListener("change", () => {
+    const adding = $("fCat").value === NEW_CAT;
+    $("fNewCatRow").hidden = !adding;
+    if (adding) $("fNewCat").focus();
+    setEditorColor();
+  });
+  $("fNewCat").addEventListener("input", () => $("fNewCat").setCustomValidity(""));
+
+  // "New category…" in the task editor: reuse a category with the same name, otherwise add one.
+  async function categoryFromEditor() {
+    const label = $("fNewCat").value.trim().slice(0, 40);
+    if (!label) { $("fNewCat").setCustomValidity("Name the new category."); $("fNewCat").reportValidity(); return null; }
+    const same = S.cats.find(c => c.label.toLowerCase() === label.toLowerCase());
+    if (same) return same.key;
+    const used = new Set(S.cats.map(c => c.color));
+    let color = 0; while (used.has(color) && color < NCOLORS - 1) color++;
+    const key = slugify(label, new Set(S.cats.map(c => c.key)));
+    const sort = S.cats.reduce((m, c) => Math.max(m, c.sort ?? 0), -1) + 1;
+    const { data, error } = await S.sb.from("categories").insert({ list_id: S.listId, key, label, color, sort_order: sort }).select("id").single();
+    if (error) { $("fNewCat").setCustomValidity("Couldn't add the category: " + error.message); $("fNewCat").reportValidity(); return null; }
+    S.cats.push({ id: data && data.id, key, label, color, sort });
+    return key;
+  }
   function closeEditor() { $("scrim").hidden = true; draft = null; closeMenus(); }
   function chip(p, onRemove) {
     return h("span", { class: "chip" }, avatar(p), h("span", { text: personName(p) + (p.id ? "" : " · not linked") }),
@@ -1241,12 +1268,18 @@ textarea.copybox { width: 100%; min-height: 96px; border: 1px solid var(--rule);
   setupPicker("fOwnerIn", "ownerMenu", p => { draft.owner = p; draft.shared = draft.shared.filter(s => personKey(s) !== personKey(p)); }, () => draft ? [personKey(draft.owner)] : []);
   setupPicker("fShareIn", "shareMenu", p => { if (!draft.shared.some(s => personKey(s) === personKey(p))) draft.shared.push(p); }, () => draft ? [personKey(draft.owner), ...draft.shared.map(personKey)] : []);
 
-  $("editor").addEventListener("submit", e => {
+  $("editor").addEventListener("submit", async e => {
     e.preventDefault();
     if (!draft || !draft.editable) return;
     const title = $("fTitle").value.trim(); if (!title) { $("fTitle").focus(); return; }
+    let category = $("fCat").value;
+    if (category === NEW_CAT) {
+      category = await categoryFromEditor();
+      if (!category || !draft) return;
+      render();
+    }
     const done = $("fDone").checked;
-    const t = Object.assign({}, draft, { id: draft.id || newId(), title, category: $("fCat").value, due: $("fDue").value || null,
+    const t = Object.assign({}, draft, { id: draft.id || newId(), title, category, due: $("fDue").value || null,
       priority: $("fPrio").checked, notes: $("fNotes").value, done });
     if (done && !draft.done) { t.doneAt = Date.now(); t.doneBy = S.meId; }
     if (!done) { t.doneAt = null; t.doneBy = null; }

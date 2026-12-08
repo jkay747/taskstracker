@@ -665,6 +665,29 @@ final class Store: ObservableObject {
         categories.map { CategoryDraft(id: $0.id, existing: true, key: $0.key, label: $0.label, color: $0.color) }
     }
 
+    /// Adds one category from the task editor (managers only) and returns its key.
+    /// A name that matches an existing category reuses that one instead.
+    @discardableResult
+    func addCategory(named raw: String) -> String? {
+        let label = String(raw.trimmingCharacters(in: .whitespaces).prefix(40))
+        guard isManager, let id = listID, !label.isEmpty else { return nil }
+        if let existing = categories.first(where: { $0.label.caseInsensitiveCompare(label) == .orderedSame }) {
+            return existing.key
+        }
+        guard categories.count < Self.maxCategories else { return nil }
+        let used = Set(categories.map(\.color))
+        let color = (0..<Palette.count).first { !used.contains($0) } ?? categories.count % Palette.count
+        let key = Slug.make(label, taken: Set(categories.map(\.key)))
+        let order = (categories.map(\.sortOrder).max() ?? -1) + 1
+        let category = TaskCategory(id: UUID().uuidString.lowercased(), listID: id, key: key,
+                                    label: label, color: color, sortOrder: order)
+        categories.append(category)
+        let insert: [String: Any] = ["id": category.id, "list_id": id, "key": key, "label": label,
+                                     "color": color, "sort_order": order]
+        write("add a category") { _ = try await $0.request("POST", "rest/v1/categories", body: insert, prefer: "return=minimal") }
+        return key
+    }
+
     func taskCount(inCategory key: String) -> Int {
         tasks.filter { $0.categoryKey == key }.count
     }
