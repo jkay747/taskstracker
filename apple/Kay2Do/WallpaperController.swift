@@ -173,7 +173,7 @@ final class WallpaperController: ObservableObject {
     func showMainWindow(_ open: () -> Void) {
         NSApp.setActivationPolicy(.regular)
         NSApp.activate()
-        if let window = NSApp.windows.first(where: { $0.identifier?.rawValue.hasPrefix(Kay2DoApp.mainWindowID) == true || (Self.isAppWindow($0) && $0.title != "Desktop Settings") }) {
+        if let window = NSApp.windows.first(where: { $0.identifier?.rawValue.hasPrefix(Kay2DoApp.mainWindowID) == true || (Self.isAppWindow($0) && $0.title != "Desktop Settings" && $0.title != StuckGuide.windowTitle) }) {
             window.makeKeyAndOrderFront(nil)
         } else {
             open()
@@ -480,6 +480,19 @@ struct WallpaperMenu: View {
     }
 }
 
+/// Opens the "When You're Stuck" window, from the Help menu and the menu bar icon.
+struct StuckMenuButton: View {
+    @Environment(\.openWindow) private var openWindow
+
+    var body: some View {
+        Button("When You're Stuck…") {
+            openWindow(id: StuckView.windowID)
+            NSApp.activate()
+        }
+        .keyboardShortcut("u", modifiers: [.command, .shift])
+    }
+}
+
 /// The menu under the Kay2-Do icon in the menu bar.
 struct MenuBarContent: View {
     @EnvironmentObject private var store: Store
@@ -492,6 +505,7 @@ struct MenuBarContent: View {
         }
         Button("Refresh Now") { store.refreshNow() }
             .disabled(store.phase != .ready)
+        StuckMenuButton()
         Divider()
         Menu("Desktop") { WallpaperMenu() }
         Divider()
