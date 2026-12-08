@@ -12,6 +12,10 @@ struct TaskEditor: View {
     @State private var typedPerson = ""
     @State private var confirmDelete = false
     @State private var snoozeDays: Int
+    /// "New Category…" picked: the name typed for it, created when the task is saved.
+    @State private var addingCategory = false
+    @State private var newCategoryName = ""
+    private static let newCategoryTag = "__new_category__"
 
     init(original: TaskItem, isNew: Bool, onClose: @escaping () -> Void) {
         self.original = original
@@ -22,7 +26,11 @@ struct TaskEditor: View {
     }
 
     private var editable: Bool { isNew || store.canEdit(original) }
-    private var canSave: Bool { editable && !draft.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+    private var canSave: Bool {
+        editable && !draft.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            && (!addingCategory || !newCategoryName.trimmingCharacters(in: .whitespaces).isEmpty)
+    }
+    private var canAddCategory: Bool { store.isManager && store.categories.count < Store.maxCategories }
 
     var body: some View {
         NavigationStack {
@@ -87,8 +95,15 @@ struct TaskEditor: View {
     private var detailsSection: some View {
         Section {
             Picker("Category", selection: Binding(
-                get: { draft.categoryKey ?? "" },
-                set: { draft.categoryKey = $0.isEmpty ? nil : $0 }
+                get: { addingCategory ? Self.newCategoryTag : (draft.categoryKey ?? "") },
+                set: { value in
+                    if value == Self.newCategoryTag {
+                        addingCategory = true
+                    } else {
+                        addingCategory = false
+                        draft.categoryKey = value.isEmpty ? nil : value
+                    }
+                }
             )) {
                 ForEach(store.categories) { category in
                     Text(category.name).tag(category.key)
@@ -96,6 +111,16 @@ struct TaskEditor: View {
                 if !store.categories.contains(where: { $0.key == draft.categoryKey }) {
                     Text("Uncategorized").tag(draft.categoryKey ?? "")
                 }
+                if canAddCategory {
+                    Divider()
+                    Text("New Category…").tag(Self.newCategoryTag)
+                }
+            }
+            if addingCategory {
+                TextField("New category name", text: $newCategoryName)
+                    .onChange(of: newCategoryName) { _, name in
+                        if name.count > 40 { newCategoryName = String(name.prefix(40)) }
+                    }
             }
             Toggle("Due date", isOn: Binding(
                 get: { draft.due != nil },
@@ -149,6 +174,7 @@ struct TaskEditor: View {
             draft.doneBy = original.doneBy
         }
         if draft.done { draft.wake() }
+        if addingCategory, let key = store.addCategory(named: newCategoryName) { draft.categoryKey = key }
         if isNew { store.add(draft) } else { store.save(draft) }
         onClose()
     }
