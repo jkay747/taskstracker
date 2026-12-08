@@ -31,6 +31,11 @@ struct TaskListView: View {
     @State private var search = ""
     @State private var ownerFilter = OwnerFilter.everyone
     @State private var editing: EditTarget?
+    #if os(macOS)
+    @Environment(\.openWindow) private var openWindow
+    #else
+    @State private var showStuck = false
+    #endif
 
     private var selectedCategory: TaskCategory? {
         if case .category(let key) = filter { return store.categories.first { $0.key == key } }
@@ -51,6 +56,18 @@ struct TaskListView: View {
                     }
                     .keyboardShortcut("n", modifiers: .command)
                     .disabled(store.categories.isEmpty)
+                }
+                ToolbarItem {
+                    Button {
+                        #if os(macOS)
+                        openWindow(id: StuckView.windowID)
+                        #else
+                        showStuck = true
+                        #endif
+                    } label: {
+                        Label("Stuck?", systemImage: "lightbulb")
+                    }
+                    .help("Ideas for when you're stuck on a problem")
                 }
                 ToolbarItem {
                     Menu {
@@ -83,6 +100,9 @@ struct TaskListView: View {
                 Button("Remove Completed", role: .destructive) { store.removeCompleted() }
                 Button("Keep", role: .cancel) {}
             }
+            #if os(iOS)
+            .sheet(isPresented: $showStuck) { StuckView() }
+            #endif
             .sheet(item: $editing) { target in
                 TaskEditor(original: target.task, isNew: target.isNew) {
                     editing = nil

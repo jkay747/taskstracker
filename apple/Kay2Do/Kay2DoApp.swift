@@ -32,6 +32,9 @@ struct Kay2DoApp: App {
             CommandMenu("Desktop") {
                 WallpaperMenu()
             }
+            CommandGroup(before: .help) {
+                StuckMenuButton()
+            }
             #endif
         }
         #if os(macOS)
@@ -40,6 +43,11 @@ struct Kay2DoApp: App {
                 .environmentObject(store)
         }
         .windowResizability(.contentMinSize)
+
+        Window(StuckGuide.windowTitle, id: StuckView.windowID) {
+            StuckView()
+        }
+        .defaultSize(width: 760, height: 640)
 
         MenuBarExtra("Kay2-Do", systemImage: "checklist", isInserted: Binding(
             get: { menuBarShown },
