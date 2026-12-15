@@ -210,6 +210,19 @@ struct TaskItem: Codable, Identifiable, Equatable {
     /// or the task was snoozed here; only then are the snooze fields sent, so a list that
     /// hasn't run the update keeps saving normally. Not stored.
     var sendsSnooze = false
+    /// Calendar blocks (supabase/update-2026-12-calendar.sql). The app sets only whether
+    /// to book a block and how long it is; the nightly 8 PM job books it, saves the
+    /// event, moves missed blocks and, after the third miss, turns putOnCalendar off and
+    /// sets needsDecision.
+    var putOnCalendar = false
+    var durationMin = TaskItem.defaultBlockMinutes
+    var scheduledStart: String?
+    var missCount = 0
+    var needsDecision = false
+    /// True when the database has the calendar columns; only then are they sent. Not stored.
+    var sendsCalendar = false
+    /// Set when the box is checked again after three misses: starts the count over. Not stored.
+    var calendarRetry = false
 
     enum CodingKeys: String, CodingKey {
         case id, title, notes, done, priority, due, owner, shared
@@ -221,6 +234,11 @@ struct TaskItem: Codable, Identifiable, Equatable {
         case doneBy = "done_by"
         case snoozedUntil = "snoozed_until"
         case snoozedBy = "snoozed_by"
+        case putOnCalendar = "put_on_calendar"
+        case durationMin = "duration_min"
+        case scheduledStart = "scheduled_start"
+        case missCount = "miss_count"
+        case needsDecision = "needs_decision"
     }
 
     init(id: String, listID: String, categoryKey: String?, title: String, createdBy: String) {
@@ -259,6 +277,12 @@ struct TaskItem: Codable, Identifiable, Equatable {
         sendsSnooze = c.contains(.snoozedUntil)
         snoozedUntil = try c.decodeIfPresent(String.self, forKey: .snoozedUntil)
         snoozedBy = try c.decodeIfPresent(String.self, forKey: .snoozedBy)?.lowercased()
+        sendsCalendar = c.contains(.putOnCalendar)
+        putOnCalendar = try c.decodeIfPresent(Bool.self, forKey: .putOnCalendar) ?? false
+        durationMin = try c.decodeIfPresent(Int.self, forKey: .durationMin) ?? TaskItem.defaultBlockMinutes
+        scheduledStart = try c.decodeIfPresent(String.self, forKey: .scheduledStart)
+        missCount = try c.decodeIfPresent(Int.self, forKey: .missCount) ?? 0
+        needsDecision = try c.decodeIfPresent(Bool.self, forKey: .needsDecision) ?? false
     }
 
     /// What the app writes. Empty values are sent as null so a cleared due
@@ -281,6 +305,14 @@ struct TaskItem: Codable, Identifiable, Equatable {
         if sendsSnooze || snoozedUntil != nil {
             try c.encode(snoozedUntil, forKey: .snoozedUntil)
             try c.encode(snoozedUntil == nil ? nil : snoozedBy, forKey: .snoozedBy)
+        }
+        if sendsCalendar || putOnCalendar {
+            try c.encode(putOnCalendar && !done, forKey: .putOnCalendar)
+            try c.encode(TaskItem.clampMinutes(durationMin), forKey: .durationMin)
+            if calendarRetry {
+                try c.encode(false, forKey: .needsDecision)
+                try c.encode(0, forKey: .missCount)
+            }
         }
     }
 
@@ -333,6 +365,28 @@ struct TaskItem: Codable, Identifiable, Equatable {
     mutating func wake() {
         snoozedUntil = nil
         snoozedBy = nil
+    }
+
+    // MARK: Calendar
+
+    static let defaultBlockMinutes = 60
+    static func clampMinutes(_ n: Int) -> Int { min(max(n, 5), 600) }
+
+    var scheduledDate: Date? { Timestamp.parse(scheduledStart) }
+
+    /// Missed three blocks and taken off the calendar; waiting for Jason to decide.
+    var awaitsCalendarDecision: Bool { !done && needsDecision && !putOnCalendar }
+
+    /// Turns the calendar block on or off. Turning it back on after three misses
+    /// starts the miss count over.
+    mutating func setPutOnCalendar(_ on: Bool) {
+        if on && !putOnCalendar && needsDecision {
+            calendarRetry = true
+            needsDecision = false
+            missCount = 0
+        }
+        putOnCalendar = on
+        sendsCalendar = true
     }
 
     var isLate: Bool {

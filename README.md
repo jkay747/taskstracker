@@ -15,6 +15,7 @@ Features, everywhere:
 - Categories (rename, recolor, reorder, add up to 12)
 - Tasks with due dates, notes, a star for top priority, an owner and other people on the task
 - A weekly theme line ("This week will be… because…"), a weekly quote, and a top-three priorities panel
+- A **Put on calendar** checkbox that books a block on your Google calendar each night and moves it if you miss it
 - Search, an owner filter (Everyone / Mine / Unassigned / a person) and a show-completed switch
 - A background picture, built-in or your own photo (web and Mac)
 - Several lists per account, each shared with its own people
@@ -90,6 +91,17 @@ Anyone who can change a task can snooze it for a number of days (5 unless you pi
 A snoozed task stays where it is but fades to a faint grey, with "Snoozed until …" under it, for everyone on the list. It wakes at 9 AM on the last day. Then the person who snoozed it gets a reminder: a pop-up in the web page or the app (with **Snooze again** and **Open**), plus a notification from the Mac and iPhone app even when it's closed, and from the browser if you allowed notifications. The task goes back to its normal colour. **Wake up now** ends a snooze early; checking a task off ends it too. Snoozed tasks don't take a slot in Top Priorities and aren't counted as overdue.
 
 On an existing project, run `supabase/update-2026-11-snooze.sql` once in Supabase's SQL Editor; it adds `snoozed_until` and `snoozed_by` to tasks. Until then everything else keeps working and snoozing shows a message asking for the update.
+
+## Calendar blocks
+
+Check **Put on calendar** on a task (in the task editor, with **Cal** on the web list, or **Put on Calendar** in the app's task menu) when you want time set aside for it, and pick how long the block is (60 minutes unless you change it). Every night at 8 PM (Mountain), a scheduled Claude task books each one into the next open slot on a weekday, on Jason's Google calendar, and saves the calendar and event IDs on the task. Those IDs are how it finds the exact event to move later, even when two tasks have the same name.
+
+- If a block passes and the task isn't checked off, the next run moves that same event to the next opening.
+- On the third miss it stops: it turns **Put on calendar** off and marks the task "Missed 3 calendar blocks" (red), and its nightly summary asks what to do. Check **Put on calendar** again to start over, or leave it off.
+- Unchecking **Put on calendar** before a block has passed removes that event from the calendar. Checking a task off leaves its block where it is.
+- The job only touches events it created.
+
+The apps set only `put_on_calendar` and `duration_min` (and, when you check the box again after three misses, reset `miss_count` and `needs_decision`). The job owns `scheduled_start`, `calendar_id`, `event_id` and `miss_count`. On an existing project, run `supabase/update-2026-12-calendar.sql` once in Supabase's SQL Editor.
 
 ## Weekly quote
 

@@ -48,6 +48,7 @@ struct TaskEditor: View {
                 }
                 detailsSection
                 snoozeSection
+                calendarSection
                 PeopleSection(draft: $draft, typedOwner: $typedOwner, typedPerson: $typedPerson)
                 Section("Notes") {
                     TextEditor(text: $draft.notes)
@@ -143,6 +144,36 @@ struct TaskEditor: View {
                 get: { draft.done },
                 set: { draft.setDone($0, by: store.myID) }
             ))
+        }
+    }
+
+    private var calendarSection: some View {
+        Section {
+            Toggle("Put on calendar", isOn: Binding(
+                get: { draft.putOnCalendar && !draft.done },
+                set: { draft.setPutOnCalendar($0) }
+            ))
+            .disabled(draft.done)
+            if draft.putOnCalendar && !draft.done {
+                Stepper(value: Binding(
+                    get: { TaskItem.clampMinutes(draft.durationMin) },
+                    set: { draft.durationMin = TaskItem.clampMinutes($0); draft.sendsCalendar = true }
+                ), in: 5...600, step: 15) {
+                    Text("Block \(draft.durationMin) minutes")
+                }
+            }
+        } footer: {
+            if draft.done {
+                EmptyView()
+            } else if draft.awaitsCalendarDecision {
+                Text("Missed its calendar block 3 times. Turn this on to try again, or leave it off the calendar.")
+            } else if draft.putOnCalendar, let start = draft.scheduledDate, original.putOnCalendar {
+                Text("On your calendar \(SnoozeText.until(start)). If it's not checked off by then, it moves to the next opening.")
+            } else if draft.putOnCalendar {
+                Text("Gets a block at 8 PM tonight, in the next open weekday slot.")
+            } else {
+                Text("Books a block on your calendar for this task.")
+            }
         }
     }
 
