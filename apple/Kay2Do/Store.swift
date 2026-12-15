@@ -484,6 +484,7 @@ final class Store: ObservableObject {
         task.title = String(task.title.trimmingCharacters(in: .whitespacesAndNewlines).prefix(300))
         guard !task.title.isEmpty, tasks[index] != task else { return }
         tasks[index] = task
+        tasks[index].calendarRetry = false   // sent once with this save, not again
         write("save that task") { try await $0.update("tasks", task, where: [("id", "eq." + task.id)]) }
     }
 
@@ -501,6 +502,14 @@ final class Store: ObservableObject {
     func toggleStar(_ task: TaskItem) {
         var copy = task
         copy.priority.toggle()
+        save(copy)
+    }
+
+    /// Books (or stops booking) a calendar block for the task; the nightly job does the booking.
+    func toggleCalendar(_ task: TaskItem) {
+        guard canEdit(task), !task.done else { return }
+        var copy = task
+        copy.setPutOnCalendar(!task.putOnCalendar)
         save(copy)
     }
 

@@ -91,6 +91,9 @@ struct TaskRow: View {
                 Button(task.done ? "Mark Not Done" : "Mark Done") { store.toggleDone(task) }
                 Button(task.priority ? "Remove from Top Priorities" : "Make Top Priority") { store.toggleStar(task) }
                 if !task.done {
+                    Button(task.putOnCalendar ? "Take Off Calendar" : "Put on Calendar") { store.toggleCalendar(task) }
+                }
+                if !task.done {
                     Divider()
                     SnoozeMenuItems(task: task) { pickSnooze = true }
                 }
@@ -110,6 +113,14 @@ struct TaskRow: View {
         HStack(spacing: 10) {
             if task.isSnoozed, let end = task.snoozeEnd {
                 Label("Snoozed until " + SnoozeText.until(end), systemImage: "moon.zzz")
+                    .labelStyle(.titleAndIcon)
+            }
+            if task.awaitsCalendarDecision {
+                Label("Missed 3 calendar blocks", systemImage: "exclamationmark.circle")
+                    .labelStyle(.titleAndIcon)
+                    .foregroundStyle(Color.red)
+            } else if !task.done && task.putOnCalendar {
+                Label(task.scheduledDate.map { SnoozeText.until($0) } ?? "Booking tonight", systemImage: "calendar")
                     .labelStyle(.titleAndIcon)
             }
             if showCategory, let category {
@@ -141,7 +152,7 @@ struct TaskRow: View {
     }
 
     private var hasMeta: Bool {
-        task.isSnoozed || (showCategory && category != nil) || task.owner != nil || task.dueDate != nil
+        task.isSnoozed || task.awaitsCalendarDecision || (!task.done && task.putOnCalendar) || (showCategory && category != nil) || task.owner != nil || task.dueDate != nil
             || !task.shared.isEmpty || !task.notes.isEmpty || (task.done && task.doneBy != nil)
     }
 }

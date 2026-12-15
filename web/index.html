@@ -138,6 +138,11 @@ body.bg-vivid { --sheet-mix: 70%; }
 .star[aria-pressed="true"] { color: var(--k3); }
 .star:hover:not(:disabled) { color: var(--k3); }
 .star:disabled { cursor: default; }
+.cal { background: none; border: 0; cursor: pointer; padding: 0 2px; font-size: 11px; font-weight: 700; line-height: 17px; color: var(--rule); }
+.cal[aria-pressed="true"] { color: var(--ink); }
+.cal:hover:not(:disabled) { color: var(--ink); }
+.cal:disabled { cursor: default; }
+.decide { color: var(--danger); font-weight: 600; }
 /* Snoozed: faded grey until it wakes. */
 .task.snoozed { opacity: .38; filter: grayscale(1); }
 .task.snoozed:hover, .task.snoozed:focus-within { opacity: .7; }
@@ -350,6 +355,11 @@ textarea.copybox { width: 100%; min-height: 96px; border: 1px solid var(--rule);
       <div class="snzrow"><label class="chk2" style="padding:0"><input id="fSnooze" type="checkbox"> Snooze for</label><input id="fSnoozeDays" type="number" min="1" max="365" step="1" inputmode="numeric" aria-label="Days to snooze"><span>days</span></div>
       <div class="hint" id="fSnoozeHint"></div>
     </div>
+    <div class="field">
+      <span class="label">Calendar</span>
+      <div class="snzrow"><label class="chk2" style="padding:0"><input id="fCal" type="checkbox"> Put on calendar for</label><input id="fCalMin" type="number" min="5" max="600" step="5" inputmode="numeric" aria-label="Minutes to block"><span>minutes</span></div>
+      <div class="hint" id="fCalHint"></div>
+    </div>
     <div class="field"><label class="label" for="fNotes">Notes</label><textarea id="fNotes" maxlength="4000"></textarea></div>
     <div class="created" id="fCreated"></div>
     <div class="actions">
@@ -510,6 +520,16 @@ textarea.copybox { width: 100%; min-height: 96px; border: 1px solid var(--rule);
   // Snoozes end at 9 AM, `days` days from today.
   const DEFAULT_SNOOZE_DAYS = 5;
   function snoozeEnd(days) { const d = new Date(); d.setDate(d.getDate() + days); d.setHours(9, 0, 0, 0); return d.getTime(); }
+  // Calendar blocks: booked by the nightly 8 PM job into the next open weekday slot.
+  const DEFAULT_BLOCK_MIN = 60;
+  const clampMin = v => Math.min(600, Math.max(5, Math.round(Number(v)) || DEFAULT_BLOCK_MIN));
+  function calText(t) {
+    if (t.done) return "";
+    if (t.needsDecision && !t.putOnCalendar) return "Missed its calendar block 3 times. Check this to try again, or leave it off the calendar.";
+    if (!t.putOnCalendar) return "";
+    if (t.scheduledStart) return "On your calendar " + fmtWake(t.scheduledStart) + ". If it's not checked off by then, it moves to the next opening.";
+    return "Gets a block at 8 PM tonight, in the next open weekday slot.";
+  }
   const clampDays = v => Math.min(365, Math.max(1, Math.round(Number(v)) || DEFAULT_SNOOZE_DAYS));
   function daysLeft(until) { const a = new Date(until); a.setHours(0, 0, 0, 0); const b = new Date(); b.setHours(0, 0, 0, 0); return Math.max(1, Math.round((a - b) / 86400000)); }
   function fmtWake(until) {
@@ -537,7 +557,9 @@ textarea.copybox { width: 100%; min-height: 96px; border: 1px solid var(--rule);
       due: r.due || null, notes: r.notes || "", owner: cleanPerson(r.owner),
       shared: Array.isArray(r.shared) ? r.shared.map(cleanPerson).filter(Boolean) : [],
       createdBy: r.created_by || null, createdAt: ms(r.created_at) || 0, doneAt: ms(r.done_at), doneBy: r.done_by || null,
-      snoozedUntil: ms(r.snoozed_until), snoozedBy: r.snoozed_by || null
+      snoozedUntil: ms(r.snoozed_until), snoozedBy: r.snoozed_by || null,
+      putOnCalendar: !!r.put_on_calendar, durationMin: r.duration_min || DEFAULT_BLOCK_MIN, scheduledStart: ms(r.scheduled_start),
+      missCount: r.miss_count || 0, needsDecision: !!r.needs_decision
     };
   }
   function toRow(t) {
@@ -550,11 +572,20 @@ textarea.copybox { width: 100%; min-height: 96px; border: 1px solid var(--rule);
       row.snoozed_until = iso(t.snoozedUntil);
       row.snoozed_by = t.snoozedUntil ? (t.snoozedBy || S.meId) : null;
     }
+    // Calendar fields (supabase/update-2026-12-calendar.sql). The app only sets whether
+    // to book a block and how long; the nightly job owns the event IDs and miss count,
+    // except that checking the box again after three misses starts the count over.
+    if (S.hasCal || t.putOnCalendar) {
+      row.put_on_calendar = !!t.putOnCalendar && !t.done;
+      row.duration_min = clampMin(t.durationMin);
+      if (t.calRetry) { row.needs_decision = false; row.miss_count = 0; }
+    }
     return row;
   }
   function blankTask(patch) {
     return Object.assign({ id: null, title: "", category: S.cats[0] ? S.cats[0].key : "", done: false, priority: false, due: null, notes: "",
-      owner: null, shared: [], createdBy: S.meId, createdAt: Date.now(), doneAt: null, doneBy: null, snoozedUntil: null, snoozedBy: null }, patch || {});
+      owner: null, shared: [], createdBy: S.meId, createdAt: Date.now(), doneAt: null, doneBy: null, snoozedUntil: null, snoozedBy: null,
+      putOnCalendar: false, durationMin: DEFAULT_BLOCK_MIN, scheduledStart: null, missCount: 0, needsDecision: false }, patch || {});
   }
   function sortTasks(a, b) {
     if (a.priority !== b.priority) return a.priority ? -1 : 1;
@@ -725,7 +756,7 @@ textarea.copybox { width: 100%; min-height: 96px; border: 1px solid var(--rule);
       if (!l.data || !m.data) { showBanner("You're no longer on that list."); LS.set("list", null); await loadLists(); return; }
       S.list = l.data; S.role = m.data.role;
       S.cats = (c.data || []).map(r => ({ id: r.id, key: r.key, label: r.label, color: r.color, sort: r.sort_order }));
-      if ((t.data || []).length) S.hasSnooze = "snoozed_until" in t.data[0];
+      if ((t.data || []).length) { S.hasSnooze = "snoozed_until" in t.data[0]; S.hasCal = "put_on_calendar" in t.data[0]; }
       S.tasks = new Map((t.data || []).map(r => [r.id, fromRow(r)]));
       S.people = p.data || [];
       if (!draft && $("setScrim").hidden) showBanner("");
@@ -758,6 +789,7 @@ textarea.copybox { width: 100%; min-height: 96px; border: 1px solid var(--rule);
   async function saveTask(t, isNew) {
     S.tasks.set(t.id, t); render();
     const row = toRow(t);
+    delete t.calRetry;
     const res = isNew
       ? await S.sb.from("tasks").insert(Object.assign({ id: t.id, created_by: S.meId }, row))
       : await S.sb.from("tasks").update(row).eq("id", t.id);
@@ -1065,6 +1097,8 @@ textarea.copybox { width: 100%; min-height: 96px; border: 1px solid var(--rule);
     if (t.notes) meta.push(h("span", { text: "Notes" }));
     const snoozed = isSnoozed(t);
     if (snoozed) meta.unshift(h("span", { text: "Snoozed until " + fmtWake(t.snoozedUntil) }));
+    if (!t.done && t.putOnCalendar) meta.push(h("span", { text: t.scheduledStart ? "On calendar " + fmtWake(t.scheduledStart) : "Calendar: booking tonight" }));
+    if (!t.done && t.needsDecision && !t.putOnCalendar) meta.unshift(h("span", { class: "decide", text: "Missed 3 calendar blocks: what next?" }));
     return h("div", { class: "task" + (t.done ? " done" : "") + (snoozed ? " snoozed" : "") + (involvesMe(t) && !isManager() ? " mine" : "") },
       h("input", { type: "checkbox", class: "box", checked: t.done, disabled: !editable,
         title: editable ? null : "Only this task's owner, the people on it, or the list's editors can check it off",
@@ -1075,6 +1109,9 @@ textarea.copybox { width: 100%; min-height: 96px; border: 1px solid var(--rule);
         h("button", { class: "ttl", type: "button", text: t.title, onclick: () => openEditor(t.id) }),
         meta.length ? h("div", { class: "meta" }, meta) : null),
       h("span", { class: "acts" },
+        h("button", { class: "cal", type: "button", "aria-pressed": String(!!t.putOnCalendar), disabled: !editable || t.done,
+          title: t.putOnCalendar ? "Take off the calendar" : "Put on calendar", "aria-label": (t.putOnCalendar ? "Take “" + t.title + "” off the calendar" : "Put “" + t.title + "” on the calendar"), text: "Cal",
+          onclick: () => patchTask(t.id, t.putOnCalendar ? { putOnCalendar: false } : { putOnCalendar: true, calRetry: t.needsDecision, needsDecision: false, missCount: 0 }) }),
         h("button", { class: "snz", type: "button", "aria-pressed": String(snoozed), disabled: !editable || t.done,
           title: snoozed ? "Snoozed until " + fmtWake(t.snoozedUntil) : "Snooze", "aria-label": (snoozed ? "Change snooze for “" : "Snooze “") + t.title + "”", text: "Zz",
           onclick: () => openSnooze(t.id) }),
@@ -1159,6 +1196,9 @@ textarea.copybox { width: 100%; min-height: 96px; border: 1px solid var(--rule);
     $("fSnoozeDays").value = snz ? daysLeft(draft.snoozedUntil) : DEFAULT_SNOOZE_DAYS;
     draft.snoozeDaysShown = $("fSnoozeDays").value;
     drawEditorSnooze();
+    $("fCal").checked = !!draft.putOnCalendar;
+    $("fCalMin").value = clampMin(draft.durationMin);
+    drawEditorCal();
     const bits = [];
     if (!draft.isNew && draft.createdAt) bits.push("Added " + new Date(draft.createdAt).toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" }) + (draft.createdBy ? " by " + personName({ id: draft.createdBy }) : ""));
     if (draft.done && draft.doneBy) bits.push("checked off by " + personName({ id: draft.doneBy }));
@@ -1169,9 +1209,19 @@ textarea.copybox { width: 100%; min-height: 96px; border: 1px solid var(--rule);
     $("cancelBtn").textContent = editable ? "Cancel" : "Close";
     $("editor").querySelectorAll("input,textarea,select").forEach(el => { el.disabled = !editable; });
     drawEditorSnooze();
+    drawEditorCal();
     $("scrim").hidden = false;
     setTimeout(() => (editable ? $("fTitle") : $("cancelBtn")).focus(), 0);
   }
+  function drawEditorCal() {
+    const done = $("fDone").checked;
+    $("fCal").disabled = !draft || !draft.editable || done;
+    $("fCalMin").disabled = !draft || !draft.editable || done || !$("fCal").checked;
+    const on = $("fCal").checked;
+    const preview = draft ? Object.assign({}, draft, { done, putOnCalendar: on, scheduledStart: on && draft.putOnCalendar ? draft.scheduledStart : null }) : null;
+    $("fCalHint").textContent = preview ? (calText(preview) || "Check this to have a block booked on your calendar.") : "";
+  }
+  ["fCal", "fCalMin", "fDone"].forEach(id => $(id).addEventListener("input", drawEditorCal));
   function drawEditorSnooze() {
     const on = $("fSnooze").checked && !$("fDone").checked;
     $("fSnoozeDays").disabled = !draft || !draft.editable || !$("fSnooze").checked;
@@ -1288,6 +1338,9 @@ textarea.copybox { width: 100%; min-height: 96px; border: 1px solid var(--rule);
     else if (!(isSnoozed(draft) && String($("fSnoozeDays").value) === String(draft.snoozeDaysShown))) {
       t.snoozedUntil = snoozeEnd(clampDays($("fSnoozeDays").value)); t.snoozedBy = S.meId; t.snoozeTouched = true;
     }
+    t.putOnCalendar = $("fCal").checked && !done;
+    t.durationMin = clampMin($("fCalMin").value);
+    if (t.putOnCalendar && draft.needsDecision && !draft.putOnCalendar) { t.calRetry = true; t.needsDecision = false; t.missCount = 0; }
     const isNew = draft.isNew;
     delete t.isNew; delete t.editable; delete t.snoozeDaysShown;
     const prev = !isNew && S.tasks.get(t.id);
